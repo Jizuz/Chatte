@@ -1,6 +1,6 @@
-/** API 服务根地址，可通过 .env 中 VITE_API_BASE_URL 覆盖 */
+/** API 服务根地址（DubheHub 统一网关），可通过 .env 中 VITE_API_BASE_URL 覆盖 */
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? 'http://118.178.184.46:8000'
+  import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:19080'
 
 /**
  * RAG 知识管理后台服务根地址。

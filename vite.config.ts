@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const apiBase = env.VITE_API_BASE_URL ?? 'http://118.178.184.46:8000'
+  const apiBase = env.VITE_API_BASE_URL ?? 'http://127.0.0.1:19080'
   // RAG 知识管理后台独立服务（后端未开 CORS，开发环境经代理规避跨域）
   const ragApiBase = env.VITE_RAG_API_BASE_URL ?? 'http://127.0.0.1:8090'
 
