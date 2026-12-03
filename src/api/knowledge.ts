@@ -20,8 +20,8 @@ import type {
   KbDocStatus,
 } from '../types'
 
-/** 业务域枚举（与引擎 `doc_info.biz_domain` 对齐） */
-export const KB_DOC_GROUPS = [
+/** 业务域枚举（与引擎 `doc_info.biz_domain` 对齐；引擎侧为数据驱动，词表可被实际值补全） */
+export const KB_DOC_GROUPS: ReadonlyArray<{ code: string; name: string }> = [
   { code: 'cardio_health', name: '心血管' },
   { code: 'resp_health', name: '呼吸' },
   { code: 'ped_health', name: '儿童健康' },
@@ -48,6 +48,23 @@ export const KB_DOC_DEFAULT_ACL_GROUP =
 /** 按分组代码取分组名称，未知分组原样返回 */
 export function kbDocGroupName(code: string): string {
   return KB_DOC_GROUPS.find((group) => group.code === code)?.name ?? code
+}
+
+/**
+ * 业务域选项 = 已知词表 + 传入的实际业务域。
+ *
+ * 引擎的 `biz_domain` 是**数据驱动**的（不再硬编码词表），前端词表可能与引擎不一致；
+ * 若下拉里没有文档当前所在的域，浏览器会回退显示第一项——**保存时会把业务域悄悄改掉**。
+ * 因此凡是与已有文档相关的地方，都要把该文档的域补进选项。
+ */
+export function kbDocDomainOptions(...current: string[]): Array<{ code: string; name: string }> {
+  const options = KB_DOC_GROUPS.map((group) => ({ ...group }))
+  for (const code of current) {
+    if (code && !options.some((option) => option.code === code)) {
+      options.push({ code, name: code })
+    }
+  }
+  return options
 }
 
 /** 引擎错误响应体 */
@@ -235,6 +252,40 @@ export async function uploadText(
     throw await readEngineError(response, '文本入库失败')
   }
   return (await response.json()) as KbDocActionResult
+}
+
+/** 管理面可见范围上下文（业务域 / 授权组 / 租户 / 权限标签） */
+export interface AdminAclContext {
+  tenantId: string | null
+  bizDomains: string[]
+  aclGroups: string[]
+  permissionTags: string[]
+}
+
+/**
+ * GET /rag/api/v1/admin/acl-context —— 调用方可见的业务域与授权组。
+ *
+ * 引擎的 `biz_domain` 是**数据驱动**的（由授权映射推导），前端自带词表会对不上：
+ * 选出的域可能不在可见范围内（上传 403），编辑时甚至会把业务域悄悄改掉。
+ * 因此下拉一律以本端点为准，失败时才回退到本地词表。
+ */
+export async function fetchAclContext(): Promise<AdminAclContext> {
+  const response = await authFetch(api.rag.aclContext, { method: 'GET' })
+  if (!response.ok) {
+    throw await readEngineError(response, '读取可见范围失败')
+  }
+  const payload = (await response.json()) as {
+    tenantId?: string | null
+    bizDomains?: unknown
+    aclGroups?: unknown
+    permissionTags?: unknown
+  }
+  return {
+    tenantId: payload.tenantId ?? null,
+    bizDomains: toStringArray(payload.bizDomains),
+    aclGroups: toStringArray(payload.aclGroups),
+    permissionTags: toStringArray(payload.permissionTags),
+  }
 }
 
 /* ==================== 管理面（列表 / 详情 / 写操作） ==================== */

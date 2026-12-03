@@ -34,8 +34,16 @@ function toError(payload: ApiEnvelope<unknown> | null, fallback: string): Error 
   return new Error(payload?.msg || fallback)
 }
 
+/**
+ * 登录 / 续期 / 登出**不走** authFetch：
+ *
+ * - 这三个请求本身不需要 access 令牌；
+ * - 若在其中再触发一次续期，会与外层续期 promise 互相等待（**死锁**）：
+ *   续期请求返回 401 → authFetch 再触发续期 → 拿到的是同一个在途 promise
+ *   → 双方都等对方，promise 永不 settle → 页面永远停在「加载中」。
+ */
 async function postJson<T>(url: string, body: unknown): Promise<ApiEnvelope<T>> {
-  const response = await authFetch(url, {
+  const response = await httpDeps.fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
     body: JSON.stringify(body),

@@ -3,8 +3,8 @@ import { FileText, Upload } from 'lucide-react'
 import {
   KB_DOC_ALLOWED_EXTENSIONS,
   KB_DOC_DEFAULT_ACL_GROUP,
-  KB_DOC_GROUPS,
   KB_DOC_MAX_FILE_SIZE,
+  kbDocDomainOptions,
   uploadFile,
   uploadUrl,
 } from '../api/knowledge'
@@ -14,6 +14,10 @@ interface UploadDocModalProps {
   onClose: () => void
   /** 上传成功后回调（用于刷新列表与提示） */
   onUploaded: (message: string) => void
+  /** 调用方可见的业务域（来自引擎；为空则退回本地词表） */
+  bizDomains?: string[]
+  /** 调用方可见的授权组（来自引擎；为空则要求手工填写） */
+  aclGroups?: string[]
 }
 
 function isAllowedFile(file: File): boolean {
@@ -42,12 +46,18 @@ function parseGroups(input: string): string[] {
  * 引擎在入库时校验授权组，缺授权组的分片会被拒绝入库（表现为「上传成功但搜不到」）。
  * 文件上传的标题由服务端按文件名推导；网页链接的标题可显式指定。
  */
-export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProps) {
+export function UploadDocModal({
+  open,
+  onClose,
+  onUploaded,
+  bizDomains = [],
+  aclGroups = [],
+}: UploadDocModalProps) {
   const [uploadType, setUploadType] = useState<'file' | 'url'>('file')
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState('')
   const [bizDomain, setBizDomain] = useState('')
-  const [aclGroups, setAclGroups] = useState(KB_DOC_DEFAULT_ACL_GROUP)
+  const [aclGroupText, setAclGroupText] = useState(KB_DOC_DEFAULT_ACL_GROUP)
   const [title, setTitle] = useState('')
   const [dragging, setDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -75,7 +85,7 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
     setFile(null)
     setUrl('')
     setBizDomain('')
-    setAclGroups(KB_DOC_DEFAULT_ACL_GROUP)
+    setAclGroupText(KB_DOC_DEFAULT_ACL_GROUP)
     setTitle('')
     setDragging(false)
     setSubmitting(false)
@@ -92,7 +102,7 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
       setError('请选择业务域（必选，业务域决定检索过滤范围）')
       return
     }
-    const groups = parseGroups(aclGroups)
+    const groups = parseGroups(aclGroupText)
     if (groups.length === 0) {
       setError('请填写授权组（必选：缺授权组的分片会被引擎拒绝入库）')
       return
@@ -140,7 +150,7 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
   const uploadDisabled =
     submitting ||
     !bizDomain ||
-    parseGroups(aclGroups).length === 0 ||
+    parseGroups(aclGroupText).length === 0 ||
     (uploadType === 'file' ? !file : !url.trim())
 
   return (
@@ -251,7 +261,7 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
                 onChange={(e) => setBizDomain(e.target.value)}
               >
                 <option value="">请选择业务域</option>
-                {KB_DOC_GROUPS.map((group) => (
+                {kbDocDomainOptions(...bizDomains).map((group) => (
                   <option key={group.code} value={group.code}>
                     {group.name}
                   </option>
@@ -268,12 +278,20 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
               <input
                 className="upload-input"
                 type="text"
+                list="upload-acl-group-options"
                 placeholder="如 g_cardio_admin"
-                value={aclGroups}
-                onChange={(e) => setAclGroups(e.target.value)}
+                value={aclGroupText}
+                onChange={(e) => setAclGroupText(e.target.value)}
               />
+              <datalist id="upload-acl-group-options">
+                {aclGroups.map((group) => (
+                  <option key={group} value={group} />
+                ))}
+              </datalist>
               <span className="field-hint">
-                授权组决定分片可见性；缺授权组的分片会被引擎拒绝入库（上传成功但搜不到）
+                授权组决定分片可见性；缺授权组的分片会被引擎拒绝入库（上传成功但搜不到）。
+                可见授权组：
+                {aclGroups.length > 0 ? aclGroups.join('、') : '（未取到，请手动填写）'}
               </span>
             </div>
           </div>

@@ -60,6 +60,8 @@ export const api = {
     adminBase: joinRagApi('/rag/api/v1/admin/documents'),
     /** 文档分页列表 */
     docList: joinRagApi('/rag/api/v1/admin/documents/page'),
+    /** 调用方可见的业务域与授权组 */
+    aclContext: joinRagApi('/rag/api/v1/admin/acl-context'),
   },
 } as const
 

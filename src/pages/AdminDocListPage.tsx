@@ -10,15 +10,18 @@ import {
 } from 'lucide-react'
 import {
   deleteKbDoc,
+  fetchAclContext,
   fetchKbDocList,
-  KB_DOC_GROUPS,
+  kbDocDomainOptions,
   kbDocGroupName,
   reindexKbDoc,
   restoreKbDoc,
   updateKbDoc,
 } from '../api/knowledge'
+import type { AdminAclContext } from '../api/knowledge'
 import { UploadDocModal } from '../components/UploadDocModal'
 import { app } from '../config'
+import { useSessionReady } from '../hooks/useAuth'
 import type { KbDoc, KbDocStatus } from '../types'
 
 /** 业务域徽标配色（按业务域代码） */
@@ -83,8 +86,18 @@ interface DocActionTarget {
  */
 export function AdminDocListPage() {
   const navigate = useNavigate()
+  /**
+   * 会话就绪前不取数：access 令牌只驻内存，页面刷新后要先用 refresh 静默恢复；
+   * 提前取数必然 401，还会把一次性 refresh 令牌用废（续期失败 → 被登出）。
+   */
+  const sessionReady = useSessionReady()
 
   const [records, setRecords] = useState<KbDoc[]>([])
+  /**
+   * 调用方可见的业务域与授权组（来自引擎）。
+   * 引擎的域是数据驱动的，本地词表只是兜底——取不到时回退，不阻塞列表。
+   */
+  const [aclContext, setAclContext] = useState<AdminAclContext | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
@@ -111,6 +124,15 @@ export function AdminDocListPage() {
 
   const totalPages = Math.max(1, Math.ceil(total / app.kbDocListPageSize))
 
+  /** 筛选用的业务域选项：引擎可见域 + 当前列表里出现过的域 + 本地兜底词表 */
+  const domainOptions = kbDocDomainOptions(
+    ...(aclContext?.bizDomains ?? []),
+    ...records.map((doc) => doc.bizDomain),
+  )
+
+  /** 可用的授权组（引擎可见的授权组；取不到时为空 → 编辑弹窗退回自由输入） */
+  const groupOptions = aclContext?.aclGroups ?? []
+
   const loadList = useCallback(async () => {
     setLoading(true)
     setLoadError(null)
@@ -128,8 +150,17 @@ export function AdminDocListPage() {
   }, [page, keyword, bizDomain, status])
 
   useEffect(() => {
+    if (!sessionReady) return
     void loadList()
-  }, [loadList])
+  }, [sessionReady, loadList])
+
+  /** 可见范围上下文：与列表并行加载，失败不阻塞（回退本地词表） */
+  useEffect(() => {
+    if (!sessionReady) return
+    void fetchAclContext()
+      .then(setAclContext)
+      .catch(() => setAclContext(null))
+  }, [sessionReady])
 
   /** 提示条自动消失 */
   useEffect(() => {
@@ -274,7 +305,7 @@ export function AdminDocListPage() {
           onChange={(e) => changeFilter(() => setBizDomain(e.target.value))}
         >
           <option value="">全部业务域</option>
-          {KB_DOC_GROUPS.map((group) => (
+          {domainOptions.map((group) => (
             <option key={group.code} value={group.code}>
               {group.name}
             </option>
@@ -322,7 +353,11 @@ export function AdminDocListPage() {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {!sessionReady ? (
+                <tr>
+                  <td colSpan={7} className="admin-empty">会话恢复中…</td>
+                </tr>
+              ) : loading ? (
                 <tr>
                   <td colSpan={7} className="admin-empty">列表加载中…</td>
                 </tr>
@@ -454,6 +489,8 @@ export function AdminDocListPage() {
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         onUploaded={handleUploaded}
+        bizDomains={aclContext?.bizDomains ?? []}
+        aclGroups={groupOptions}
       />
 
       {viewDoc && (
@@ -526,7 +563,7 @@ export function AdminDocListPage() {
                     value={editDomain}
                     onChange={(e) => setEditDomain(e.target.value)}
                   >
-                    {KB_DOC_GROUPS.map((group) => (
+                    {kbDocDomainOptions(editing.bizDomain, ...domainOptions.map((d) => d.code)).map((group) => (
                       <option key={group.code} value={group.code}>
                         {group.name}
                       </option>
@@ -538,11 +575,19 @@ export function AdminDocListPage() {
                   <input
                     id="edit-groups"
                     className="upload-input"
+                    list="acl-group-options"
                     value={editGroups}
                     onChange={(e) => setEditGroups(e.target.value)}
                   />
+                  <datalist id="acl-group-options">
+                    {groupOptions.map((group) => (
+                      <option key={group} value={group} />
+                    ))}
+                  </datalist>
                   <span className="field-hint">
-                    保存后推进版本并重新入库；正文内容需重新上传才能变更
+                    可见授权组：
+                    {groupOptions.length > 0 ? groupOptions.join('、') : '（未取到，请手动填写）'}
+                    ；保存后推进版本并重新入库，正文内容需重新上传才能变更
                   </span>
                 </div>
                 <div className="confirm-actions">
