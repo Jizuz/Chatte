@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { FileText, Upload } from 'lucide-react'
 import {
   KB_DOC_ALLOWED_EXTENSIONS,
+  KB_DOC_DEFAULT_ACL_GROUP,
   KB_DOC_GROUPS,
   KB_DOC_MAX_FILE_SIZE,
   uploadFile,
@@ -27,17 +28,26 @@ function formatFileSize(size: number): string {
   return `${Math.max(1, Math.round(size / 1024))} KB`
 }
 
+/** 把逗号分隔的授权组输入拆成数组（去空白、去空项） */
+function parseGroups(input: string): string[] {
+  return input
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+}
+
 /**
  * 上传文档弹窗：
- * 文件选择后必选文档分组（六分组下拉），确认后由服务端生成 UUID、
- * 自动分块并发送 ADD 消息；
- * 分组决定后续检索过滤范围。
+ * 业务域（决定检索过滤范围）与授权组（决定分片可见性）都是必填——
+ * 引擎在入库时校验授权组，缺授权组的分片会被拒绝入库（表现为「上传成功但搜不到」）。
+ * 文件上传的标题由服务端按文件名推导；网页链接的标题可显式指定。
  */
 export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProps) {
   const [uploadType, setUploadType] = useState<'file' | 'url'>('file')
   const [file, setFile] = useState<File | null>(null)
   const [url, setUrl] = useState('')
-  const [docGroup, setDocGroup] = useState('')
+  const [bizDomain, setBizDomain] = useState('')
+  const [aclGroups, setAclGroups] = useState(KB_DOC_DEFAULT_ACL_GROUP)
   const [title, setTitle] = useState('')
   const [dragging, setDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -64,7 +74,8 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
     setUploadType('file')
     setFile(null)
     setUrl('')
-    setDocGroup('')
+    setBizDomain('')
+    setAclGroups(KB_DOC_DEFAULT_ACL_GROUP)
     setTitle('')
     setDragging(false)
     setSubmitting(false)
@@ -77,8 +88,13 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
   }
 
   const handleSubmit = async () => {
-    if (!docGroup) {
-      setError('请选择文档分组（必选，分组决定检索过滤范围）')
+    if (!bizDomain) {
+      setError('请选择业务域（必选，业务域决定检索过滤范围）')
+      return
+    }
+    const groups = parseGroups(aclGroups)
+    if (groups.length === 0) {
+      setError('请填写授权组（必选：缺授权组的分片会被引擎拒绝入库）')
       return
     }
     if (uploadType === 'file' && !file) {
@@ -89,9 +105,7 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
       setError('请输入网页链接')
       return
     }
-    const finalTitle =
-      title.trim() ||
-      (uploadType === 'file' && file ? file.name.replace(/\.[^.]+$/, '') : '')
+    const finalTitle = title.trim()
     if (uploadType === 'url' && !finalTitle) {
       setError('请输入文档标题')
       return
@@ -103,23 +117,18 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
       if (uploadType === 'file' && file) {
         const formData = new FormData()
         formData.append('file', file)
-        formData.append('docGroup', docGroup)
-        formData.append('title', finalTitle)
-        formData.append('sourceType', 'local')
-        const result = await uploadFile(formData)
-        if (result && result.success === false) {
-          throw new Error(result.message || '上传失败')
-        }
+        formData.append('bizDomain', bizDomain)
+        // 授权组按重复字段提交（引擎按 List<String> 接收，逗号分隔会被当成一个整体）
+        groups.forEach((group) => formData.append('aclGroups', group))
+        await uploadFile(formData)
       } else {
-        const result = await uploadUrl(url.trim(), {
-          docGroup,
+        await uploadUrl(url.trim(), {
+          bizDomain,
           title: finalTitle,
+          aclGroups: groups,
         })
-        if (result && result.success === false) {
-          throw new Error(result.message || '上传失败')
-        }
       }
-      onUploaded('上传成功：服务端将生成 UUID、自动分块并发送 ADD 消息')
+      onUploaded('已受理：服务端异步解析与切分，完成后可在列表中看到生效分片数')
       handleClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : '上传失败，请稍后重试')
@@ -130,7 +139,8 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
 
   const uploadDisabled =
     submitting ||
-    !docGroup ||
+    !bizDomain ||
+    parseGroups(aclGroups).length === 0 ||
     (uploadType === 'file' ? !file : !url.trim())
 
   return (
@@ -234,44 +244,67 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
           <div className="upload-section">
             <span className="upload-section-no">2</span>
             <div className="upload-section-body">
-              <span className="upload-section-label">选择文档分组（必选）</span>
+              <span className="upload-section-label">选择业务域（必选）</span>
               <select
                 className="upload-select"
-                value={docGroup}
-                onChange={(e) => setDocGroup(e.target.value)}
+                value={bizDomain}
+                onChange={(e) => setBizDomain(e.target.value)}
               >
-                <option value="">请选择分组</option>
+                <option value="">请选择业务域</option>
                 {KB_DOC_GROUPS.map((group) => (
                   <option key={group.code} value={group.code}>
                     {group.name}
                   </option>
                 ))}
               </select>
-              <span className="field-hint">分组决定检索过滤范围，不可为空</span>
+              <span className="field-hint">业务域决定检索过滤范围，不可为空</span>
             </div>
           </div>
 
           <div className="upload-section">
             <span className="upload-section-no">3</span>
             <div className="upload-section-body">
-              <span className="upload-section-label">文档标题</span>
+              <span className="upload-section-label">授权组（必选，多个用逗号分隔）</span>
               <input
                 className="upload-input"
                 type="text"
-                placeholder="请输入文档标题（自动生成 UUID）"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                placeholder="如 g_cardio_admin"
+                value={aclGroups}
+                onChange={(e) => setAclGroups(e.target.value)}
               />
+              <span className="field-hint">
+                授权组决定分片可见性；缺授权组的分片会被引擎拒绝入库（上传成功但搜不到）
+              </span>
             </div>
           </div>
 
           <div className="upload-section">
             <span className="upload-section-no">4</span>
             <div className="upload-section-body">
+              <span className="upload-section-label">文档标题</span>
+              {uploadType === 'file' ? (
+                <span className="field-hint">
+                  文件上传的标题由服务端按文件名推导，无需填写
+                </span>
+              ) : (
+                <input
+                  className="upload-input"
+                  type="text"
+                  placeholder="请输入文档标题"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="upload-section">
+            <span className="upload-section-no">5</span>
+            <div className="upload-section-body">
               <span className="upload-section-label">自动处理</span>
               <ul className="upload-auto-list">
                 <li>服务端生成 UUID 作为 doc_id</li>
-                <li>长文档自动分块并计算 content_md5</li>
+                <li>长文档自动分块，解析与切分异步完成</li>
               </ul>
             </div>
           </div>

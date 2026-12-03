@@ -52,29 +52,57 @@ export interface SessionHistoryData {
   messageList: SessionHistoryMessage[]
 }
 
-/** 知识库文档状态：1 有效 / 0 已删除（软删除） */
-export type KbDocStatus = 0 | 1
+/**
+ * 文档状态（引擎权威源 `doc_info.status`）：
+ * PENDING 待入库 / PARSING 解析中 / ACTIVE 生效 / DELETED 已软删 / PARSE_FAILED 解析失败。
+ */
+export type KbDocStatus =
+  | 'PENDING'
+  | 'PARSING'
+  | 'ACTIVE'
+  | 'DELETED'
+  | 'PARSE_FAILED'
 
-/** 知识库文档（权威源 kb_doc 记录） */
+/** 知识库文档（引擎 `doc_info` 记录 + 生效分片数） */
 export interface KbDoc {
   /** 全局唯一文档 ID（UUID），上传时由服务端生成、永久不变 */
   docId: string
-  /** 文档分组代码，如 cardio_health */
-  docGroup: string
+  /** 文档标题 */
   title: string
-  /** 分块数 */
-  chunkCount: number
+  /** 文档类型（pdf / md / txt …） */
+  docType: string
+  /** 业务域，如 cardio_health */
+  bizDomain: string
+  /** 归属部门 */
+  ownerDept?: string
+  /** 权限标签（任一命中即可见） */
+  permissionTags: string[]
+  /** 授权组（组间 OR、组内 AND） */
+  aclGroups: string[]
+  /** 文档状态 */
   status: KbDocStatus
-  /** 文档正文（列表接口可能不返回，详情接口返回） */
-  content?: string
-  gmtCreate: string
-  gmtUpdate: string
+  /** 状态原因（如解析失败原因） */
+  statusReason?: string
+  /** 版本号（每次写操作 +1） */
+  version: number
+  /** 生效分片数 */
+  chunkCount: number
+  createdAt: string
+  updatedAt: string
 }
 
-/** 知识库文档分页列表（GET /rag/admin/doc/page 响应） */
+/** 知识库文档分页列表（GET /rag/api/v1/admin/documents/page 响应） */
 export interface KbDocListData {
-  success?: boolean
   total: number
+  page: number
+  size: number
   /** 文档记录列表 */
-  list: KbDoc[]
+  items: KbDoc[]
+}
+
+/** 写操作受理结果（引擎统一返回 {docId, status, version}） */
+export interface KbDocActionResult {
+  docId: string
+  status: string
+  version: number
 }

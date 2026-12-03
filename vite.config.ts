@@ -5,8 +5,9 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const apiBase = env.VITE_API_BASE_URL ?? 'http://127.0.0.1:19080'
-  // RAG 知识管理后台独立服务（后端未开 CORS，开发环境经代理规避跨域）
-  const ragApiBase = env.VITE_RAG_API_BASE_URL ?? 'http://127.0.0.1:8090'
+  // RAG 管理面现在直达 HolaRAG 引擎，但**必须经 DubheHub 网关**（注入身份头与共享凭证），
+  // 因此开发环境的 /rag 代理同样指向网关，而不是旧的 mcp-servers(:8090)。
+  const ragProxyTarget = env.VITE_RAG_PROXY_TARGET ?? apiBase
 
   return {
     plugins: [react()],
@@ -30,7 +31,7 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
         },
         '/rag': {
-          target: ragApiBase,
+          target: ragProxyTarget,
           changeOrigin: true,
         },
       },

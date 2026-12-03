@@ -10,10 +10,10 @@ import {
 } from 'lucide-react'
 import {
   deleteKbDoc,
-  fetchKbDocDetail,
   fetchKbDocList,
   KB_DOC_GROUPS,
   kbDocGroupName,
+  reindexKbDoc,
   restoreKbDoc,
   updateKbDoc,
 } from '../api/knowledge'
@@ -21,7 +21,7 @@ import { UploadDocModal } from '../components/UploadDocModal'
 import { app } from '../config'
 import type { KbDoc, KbDocStatus } from '../types'
 
-/** 分组徽标配色（按分组代码） */
+/** 业务域徽标配色（按业务域代码） */
 const GROUP_BADGE_STYLES: Record<string, { background: string; color: string }> = {
   cardio_health: { background: '#fde3e0', color: '#9b3b2e' },
   resp_health: { background: '#dceafd', color: '#2b5aa6' },
@@ -31,17 +31,38 @@ const GROUP_BADGE_STYLES: Record<string, { background: string; color: string }> 
   common_living: { background: '#d7efe8', color: '#0a4f44' },
 }
 
+/** 状态筛选（空 = 全部，引擎默认排除已删除） */
 const STATUS_OPTIONS: Array<{ value: KbDocStatus | ''; label: string }> = [
-  { value: '', label: '全部状态' },
-  { value: 1, label: '有效' },
-  { value: 0, label: '已删除' },
+  { value: '', label: '全部（不含已删除）' },
+  { value: 'ACTIVE', label: '生效' },
+  { value: 'PENDING', label: '待入库' },
+  { value: 'PARSING', label: '解析中' },
+  { value: 'PARSE_FAILED', label: '解析失败' },
+  { value: 'DELETED', label: '已删除' },
 ]
+
+/** 状态展示文案 */
+const STATUS_LABELS: Record<KbDocStatus, string> = {
+  ACTIVE: '生效',
+  PENDING: '待入库',
+  PARSING: '解析中',
+  PARSE_FAILED: '解析失败',
+  DELETED: '已删除',
+}
 
 /** UUID 缩略展示：8f3a…c21e */
 function shortDocId(docId: string): string {
   if (!docId) return '-'
   if (docId.length <= 12) return docId
   return `${docId.slice(0, 4)}…${docId.slice(-4)}`
+}
+
+/** 逗号分隔的授权组输入 → 数组 */
+function parseGroups(input: string): string[] {
+  return input
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
 }
 
 type Banner = { type: 'success' | 'error'; text: string } | null
@@ -55,8 +76,10 @@ interface DocActionTarget {
  * 知识库管理后台：
  * 权威源文档列表页 —— 全部变更的操作入口，页面只写权威源库，
  * 索引变更由 MQ 异步驱动。
- * 支持搜索、分组/状态筛选、分页、
- * 上传、查看、编辑、软删除与恢复。
+ *
+ * 接口为 **HolaRAG 引擎**的管理面（`/rag/api/v1/admin/documents/*`，经 DubheHub 网关）：
+ * 列表与详情按可见范围收窄，写操作需 `kb:{业务域}:write` 授权，
+ * 每次写操作都会留痕到审计表。
  */
 export function AdminDocListPage() {
   const navigate = useNavigate()
@@ -70,19 +93,17 @@ export function AdminDocListPage() {
 
   const [keywordInput, setKeywordInput] = useState('')
   const [keyword, setKeyword] = useState('')
-  const [docGroup, setDocGroup] = useState('')
+  const [bizDomain, setBizDomain] = useState('')
   const [status, setStatus] = useState<KbDocStatus | ''>('')
 
   const [uploadOpen, setUploadOpen] = useState(false)
 
   const [viewDoc, setViewDoc] = useState<KbDoc | null>(null)
-  const [viewContent, setViewContent] = useState<string | null>(null)
-  const [viewLoading, setViewLoading] = useState(false)
 
   const [editing, setEditing] = useState<KbDoc | null>(null)
   const [editTitle, setEditTitle] = useState('')
-  const [editGroup, setEditGroup] = useState('')
-  const [editContent, setEditContent] = useState('')
+  const [editDomain, setEditDomain] = useState('')
+  const [editGroups, setEditGroups] = useState('')
   const [editSaving, setEditSaving] = useState(false)
 
   const [confirmTarget, setConfirmTarget] = useState<DocActionTarget | null>(null)
@@ -94,8 +115,8 @@ export function AdminDocListPage() {
     setLoading(true)
     setLoadError(null)
     try {
-      const data = await fetchKbDocList({ page, keyword, docGroup, status })
-      setRecords(data.list)
+      const data = await fetchKbDocList({ page, keyword, bizDomain, status })
+      setRecords(data.items)
       setTotal(data.total)
     } catch (err) {
       setRecords([])
@@ -104,7 +125,7 @@ export function AdminDocListPage() {
     } finally {
       setLoading(false)
     }
-  }, [page, keyword, docGroup, status])
+  }, [page, keyword, bizDomain, status])
 
   useEffect(() => {
     void loadList()
@@ -117,27 +138,6 @@ export function AdminDocListPage() {
     return () => window.clearTimeout(timer)
   }, [banner])
 
-  /** 查看详情时异步加载正文 */
-  useEffect(() => {
-    if (!viewDoc) return
-    let cancelled = false
-    setViewContent(null)
-    setViewLoading(true)
-    fetchKbDocDetail(viewDoc.docId)
-      .then((detail) => {
-        if (!cancelled) setViewContent(detail.content ?? '（无正文内容）')
-      })
-      .catch(() => {
-        if (!cancelled) setViewContent('正文加载失败，请稍后重试')
-      })
-      .finally(() => {
-        if (!cancelled) setViewLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [viewDoc])
-
   /** 变更筛选条件时重置回第一页 */
   const changeFilter = (apply: () => void) => {
     apply()
@@ -147,13 +147,8 @@ export function AdminDocListPage() {
   const openEdit = (doc: KbDoc) => {
     setEditing(doc)
     setEditTitle(doc.title)
-    setEditGroup(doc.docGroup)
-    setEditContent(doc.content ?? '')
-    fetchKbDocDetail(doc.docId)
-      .then((detail) => setEditContent(detail.content ?? ''))
-      .catch(() => {
-        /* 详情获取失败时保留列表数据，正文留空可重新填写 */
-      })
+    setEditDomain(doc.bizDomain)
+    setEditGroups(doc.aclGroups.join(', '))
   }
 
   const handleSaveEdit = async () => {
@@ -162,8 +157,16 @@ export function AdminDocListPage() {
       setBanner({ type: 'error', text: '文档标题不能为空' })
       return
     }
-    if (!editGroup) {
-      setBanner({ type: 'error', text: '请选择文档分组' })
+    if (!editDomain) {
+      setBanner({ type: 'error', text: '请选择业务域' })
+      return
+    }
+    const groups = parseGroups(editGroups)
+    if (groups.length === 0) {
+      setBanner({
+        type: 'error',
+        text: '授权组不能为空（清空授权组会让分片无法参与权限过滤，引擎会拒绝）',
+      })
       return
     }
     setEditSaving(true)
@@ -171,12 +174,12 @@ export function AdminDocListPage() {
       await updateKbDoc({
         docId: editing.docId,
         title: editTitle.trim(),
-        docGroup: editGroup,
-        content: editContent,
+        bizDomain: editDomain,
+        aclGroups: groups,
       })
       setBanner({
         type: 'success',
-        text: `文档「${editTitle.trim()}」已更新，系统将自动发送 UPDATE 消息刷新双索引`,
+        text: `文档「${editTitle.trim()}」已更新（版本 +1），系统将重新入库并刷新索引`,
       })
       setEditing(null)
       await loadList()
@@ -198,13 +201,13 @@ export function AdminDocListPage() {
         await deleteKbDoc(confirmTarget.doc.docId)
         setBanner({
           type: 'success',
-          text: `文档「${confirmTarget.doc.title}」已软删除（status=0），索引将同步移除，可在"已删除"状态下恢复`,
+          text: `文档「${confirmTarget.doc.title}」已软删除，索引将异步清理，可在「已删除」状态下恢复`,
         })
       } else {
         await restoreKbDoc(confirmTarget.doc.docId)
         setBanner({
           type: 'success',
-          text: `文档「${confirmTarget.doc.title}」已恢复，系统重发 ADD 消息自动重建索引`,
+          text: `文档「${confirmTarget.doc.title}」已恢复，系统将重新入库并重建索引`,
         })
       }
       setConfirmTarget(null)
@@ -216,6 +219,22 @@ export function AdminDocListPage() {
       })
     } finally {
       setConfirmBusy(false)
+    }
+  }
+
+  const handleReindex = async (doc: KbDoc) => {
+    try {
+      await reindexKbDoc(doc.docId)
+      setBanner({
+        type: 'success',
+        text: `文档「${doc.title}」已提交重建索引，完成后分片数会刷新`,
+      })
+      await loadList()
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : '重建索引失败，请稍后重试',
+      })
     }
   }
 
@@ -239,7 +258,7 @@ export function AdminDocListPage() {
           <Search size={15} />
           <input
             type="text"
-            placeholder="搜索标题 / 内容（回车搜索）"
+            placeholder="搜索标题（回车搜索）"
             value={keywordInput}
             onChange={(e) => setKeywordInput(e.target.value)}
             onKeyDown={(e) => {
@@ -251,10 +270,10 @@ export function AdminDocListPage() {
         </div>
         <select
           className="admin-select"
-          value={docGroup}
-          onChange={(e) => changeFilter(() => setDocGroup(e.target.value))}
+          value={bizDomain}
+          onChange={(e) => changeFilter(() => setBizDomain(e.target.value))}
         >
-          <option value="">全部分组</option>
+          <option value="">全部业务域</option>
           {KB_DOC_GROUPS.map((group) => (
             <option key={group.code} value={group.code}>
               {group.name}
@@ -266,7 +285,7 @@ export function AdminDocListPage() {
           value={status}
           onChange={(e) =>
             changeFilter(() =>
-              setStatus(e.target.value === '' ? '' : e.target.value === '0' ? 0 : 1),
+              setStatus(e.target.value === '' ? '' : (e.target.value as KbDocStatus)),
             )
           }
         >
@@ -295,8 +314,8 @@ export function AdminDocListPage() {
               <tr>
                 <th>文档 ID</th>
                 <th>标题</th>
-                <th>分组</th>
-                <th>分块数</th>
+                <th>业务域</th>
+                <th>分片数</th>
                 <th>状态</th>
                 <th>更新时间</th>
                 <th>操作</th>
@@ -325,10 +344,16 @@ export function AdminDocListPage() {
               ) : (
                 records.map((doc) => {
                   const badge =
-                    GROUP_BADGE_STYLES[doc.docGroup] ?? {
+                    GROUP_BADGE_STYLES[doc.bizDomain] ?? {
                       background: '#eef1ec',
                       color: 'var(--ink-muted)',
                     }
+                  const statusClass =
+                    doc.status === 'ACTIVE'
+                      ? 'status-active'
+                      : doc.status === 'DELETED'
+                        ? 'status-deleted'
+                        : 'status-pending'
                   return (
                     <tr key={doc.docId}>
                       <td className="doc-id-cell" title={doc.docId}>
@@ -339,26 +364,31 @@ export function AdminDocListPage() {
                       </td>
                       <td>
                         <span className="group-badge" style={badge}>
-                          {kbDocGroupName(doc.docGroup)}
+                          {kbDocGroupName(doc.bizDomain)}
                         </span>
                       </td>
                       <td>{doc.chunkCount}</td>
                       <td>
-                        {doc.status === 1 ? (
-                          <span className="status-badge status-active">有效</span>
-                        ) : (
-                          <span className="status-badge status-deleted">已删除</span>
-                        )}
+                        <span className={`status-badge ${statusClass}`}>
+                          {STATUS_LABELS[doc.status]}
+                        </span>
                       </td>
-                      <td className="doc-time-cell">{doc.gmtUpdate || '-'}</td>
+                      <td className="doc-time-cell">{doc.updatedAt || '-'}</td>
                       <td className="doc-action-cell">
                         <button type="button" className="table-action" onClick={() => setViewDoc(doc)}>
                           查看
                         </button>
-                        {doc.status === 1 ? (
+                        {doc.status !== 'DELETED' ? (
                           <>
                             <button type="button" className="table-action" onClick={() => openEdit(doc)}>
                               编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="table-action"
+                              onClick={() => void handleReindex(doc)}
+                            >
+                              重建索引
                             </button>
                             <button
                               type="button"
@@ -388,9 +418,9 @@ export function AdminDocListPage() {
         </div>
 
         <div className="admin-tip">
-          操作提示：所有操作仅写入权威源库；上传时通过下拉选择分组，编辑 / 删除后由系统自动判定事件类型并发送
-          MQ 消息。检索时 Qdrant 先按 doc_group 过滤再向量查询；删除为软删除，可在「已删除」状态下恢复，恢复后系统重发
-          ADD 消息自动重建索引。
+          操作提示：管理面已迁到 RAG 引擎（经统一网关），所有写操作需知识库写授权并留痕到审计表；
+          列表与详情只返回调用方可见范围内的文档。编辑 / 删除 / 恢复 / 重建索引都是「版本 +1 +
+          事务消息」，索引与向量由 MQ 异步刷新；删除为软删除，可在「已删除」状态下恢复。
         </div>
 
         <div className="admin-pagination">
@@ -439,24 +469,32 @@ export function AdminDocListPage() {
                 <dd title={viewDoc.docId}>{viewDoc.docId}</dd>
                 <dt>标题</dt>
                 <dd>{viewDoc.title}</dd>
-                <dt>分组</dt>
+                <dt>业务域</dt>
                 <dd>
-                  {kbDocGroupName(viewDoc.docGroup)}（{viewDoc.docGroup}）
+                  {kbDocGroupName(viewDoc.bizDomain)}（{viewDoc.bizDomain}）
                 </dd>
-                <dt>分块数</dt>
+                <dt>文档类型</dt>
+                <dd>{viewDoc.docType || '-'}</dd>
+                <dt>归属部门</dt>
+                <dd>{viewDoc.ownerDept || '-'}</dd>
+                <dt>权限标签</dt>
+                <dd>{viewDoc.permissionTags.join('、') || '-'}</dd>
+                <dt>授权组</dt>
+                <dd>{viewDoc.aclGroups.join('、') || '-'}</dd>
+                <dt>分片数</dt>
                 <dd>{viewDoc.chunkCount}</dd>
                 <dt>状态</dt>
-                <dd>{viewDoc.status === 1 ? '有效' : '已删除（软删除）'}</dd>
+                <dd>
+                  {STATUS_LABELS[viewDoc.status]}
+                  {viewDoc.statusReason ? `（${viewDoc.statusReason}）` : ''}
+                </dd>
+                <dt>版本</dt>
+                <dd>{viewDoc.version}</dd>
                 <dt>创建时间</dt>
-                <dd>{viewDoc.gmtCreate || '-'}</dd>
+                <dd>{viewDoc.createdAt || '-'}</dd>
                 <dt>更新时间</dt>
-                <dd>{viewDoc.gmtUpdate || '-'}</dd>
+                <dd>{viewDoc.updatedAt || '-'}</dd>
               </dl>
-              {viewLoading ? (
-                <div className="admin-empty">正文加载中…</div>
-              ) : (
-                <pre className="doc-detail-content">{viewContent ?? '（暂无正文）'}</pre>
-              )}
             </div>
           </div>
         </div>
@@ -481,12 +519,12 @@ export function AdminDocListPage() {
                   />
                 </div>
                 <div className="edit-field">
-                  <label htmlFor="edit-group">文档分组</label>
+                  <label htmlFor="edit-group">业务域</label>
                   <select
                     id="edit-group"
                     className="upload-select"
-                    value={editGroup}
-                    onChange={(e) => setEditGroup(e.target.value)}
+                    value={editDomain}
+                    onChange={(e) => setEditDomain(e.target.value)}
                   >
                     {KB_DOC_GROUPS.map((group) => (
                       <option key={group.code} value={group.code}>
@@ -496,15 +534,15 @@ export function AdminDocListPage() {
                   </select>
                 </div>
                 <div className="edit-field">
-                  <label htmlFor="edit-content">文档内容</label>
-                  <textarea
-                    id="edit-content"
-                    className="edit-textarea"
-                    value={editContent}
-                    onChange={(e) => setEditContent(e.target.value)}
+                  <label htmlFor="edit-groups">授权组（多个用逗号分隔）</label>
+                  <input
+                    id="edit-groups"
+                    className="upload-input"
+                    value={editGroups}
+                    onChange={(e) => setEditGroups(e.target.value)}
                   />
                   <span className="field-hint">
-                    保存后服务端重算 content_md5，内容变化将发送 UPDATE 消息
+                    保存后推进版本并重新入库；正文内容需重新上传才能变更
                   </span>
                 </div>
                 <div className="confirm-actions">
@@ -541,8 +579,8 @@ export function AdminDocListPage() {
             <div className="modal-body">
               <p className="confirm-text">
                 {confirmTarget.action === 'delete'
-                  ? `确认删除文档「${confirmTarget.doc.title}」？删除为软删除（status=0），之后可在「已删除」状态下恢复。`
-                  : `确认恢复文档「${confirmTarget.doc.title}」？恢复后系统将重发 ADD 消息并自动重建索引。`}
+                  ? `确认删除文档「${confirmTarget.doc.title}」？删除为软删除，索引将异步清理，之后可在「已删除」状态下恢复。`
+                  : `确认恢复文档「${confirmTarget.doc.title}」？恢复后系统将重新入库并重建索引。`}
               </p>
               <div className="confirm-actions">
                 <button

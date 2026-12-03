@@ -4,12 +4,20 @@ export const API_BASE_URL =
 
 /**
  * RAG 知识管理后台服务根地址。
- * 开发环境默认空串 → 请求为相对路径，由 Vite 代理（/rag → http://127.0.0.1:8090）转发，
- * 规避浏览器跨域限制；生产环境直连完整地址。两种环境均可用 VITE_RAG_API_BASE_URL 显式覆盖。
+ *
+ * 管理面已迁到 **HolaRAG 引擎**，且**一律经 DubheHub 网关进入**（生产路由 R26：`/rag/api/*`）：
+ * 网关校验用户令牌后注入身份头（`X-User-Id` / `X-User-Scopes`）与共享凭证，
+ * 引擎据此计算可见范围与写授权。
+ *
+ * 因此前端**必须携带用户令牌**（`authFetch` 注入 `Authorization: Bearer`）：
+ * 直连引擎没有身份头会被 401 拒绝——这是相对旧实现（管理接口完全无鉴权）的破坏性变更。
+ *
+ * 开发环境默认空串 → 相对路径，由 Vite 代理（/rag → 网关）转发，规避浏览器跨域限制；
+ * 生产环境走网关根地址。两种环境均可用 VITE_RAG_API_BASE_URL 显式覆盖。
  */
 export const RAG_API_BASE_URL =
   import.meta.env.VITE_RAG_API_BASE_URL ??
-  (import.meta.env.DEV ? '' : 'http://127.0.0.1:8090')
+  (import.meta.env.DEV ? '' : API_BASE_URL)
 
 function joinApi(path: string): string {
   const base = API_BASE_URL.replace(/\/$/, '')
@@ -42,14 +50,16 @@ export const api = {
     messageSave: joinApi('/chat/message/save'),
   },
   rag: {
-    saveFile: joinRagApi('/rag/admin/doc/upload'),
-    saveUrl: joinRagApi('/rag/admin/doc/crawl'),
-    docList: joinRagApi('/rag/admin/doc/page'),
-    docDetail: joinRagApi('/rag/admin/doc/detail'),
-    // docAdd: joinRagApi('/rag/admin/doc/add'),
-    docUpdate: joinRagApi('/rag/admin/doc/update'),
-    docDelete: joinRagApi('/rag/admin/doc/delete'),
-    docRestore: joinRagApi('/rag/admin/doc/restore'),
+    /** 上传文档（multipart）——引擎按文件名推导标题 */
+    upload: joinRagApi('/rag/api/v1/documents'),
+    /** 网页抓取入库 */
+    crawl: joinRagApi('/rag/api/v1/documents/crawl'),
+    /** 粘贴文本入库 */
+    text: joinRagApi('/rag/api/v1/documents/text'),
+    /** 管理面基址：详情 / 编辑 / 删除 / 恢复 / 重建索引按 docId 拼接 */
+    adminBase: joinRagApi('/rag/api/v1/admin/documents'),
+    /** 文档分页列表 */
+    docList: joinRagApi('/rag/api/v1/admin/documents/page'),
   },
 } as const
 
