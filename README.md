@@ -10,10 +10,10 @@
 ```
 Chatte :5173（本仓库）
  │ ①登录/续期   ②问诊对话（SSE 流式）   ③业务接口（会话/知识库）
- │ Authorization: Bearer {access}（YiBot /user/login 签发，网关根密钥 K 可验签）
+ │ Authorization: Bearer {access}（**user-center** /oauth/token 签发，RS256·JWKS 可验签）
  ▼
 DubheHub 统一网关 :19080（唯一入口）
- ├ /user/login、/user/token/refresh        → 直通（IP 限流）
+ ├ /oauth/*、/.well-known/*、/portal/*       → 直通 user-center（IP 限流）
  ├ /agent/v1/chat/completions（sse）       → YiBot OpenAI 兼容端点（心跳/取消治理）
  ├ /user/*、/chat/*、/rag/*（auth）        → YiBot 业务路由（身份头注入）
  └ /agent/v1/mcp/yibot-tools（mcp）        → mcp-servers（YiBot 后端使用，前端不直接调）
@@ -22,6 +22,17 @@ YiBot :8000（多 Agent 问诊编排）→ DubheHub → mcp-servers :8090（6 �
 ```
 
 **切换网关**：`.env` 中 `VITE_API_BASE_URL=http://127.0.0.1:19080`（原直连 YiBot 8000 的地址不再使用；YiBot 自带 APISIX 已随统一网关上线删除）。
+
+## 1.5 登录链路（授权码 + PKCE）
+
+登录已协议化：**前端不收集凭据**——点击「前往登录」即跳转 `/oauth/authorize`
+（生成 `code_verifier` / `code_challenge(S256)` / `state`），凭据由用户中心的
+登录门户（Station）收集；回调 `/callback` 校验 `state`（不匹配即拒绝且不发起兑换），
+匹配则 `POST /oauth/token` 兑换并解码 `id_token` 取用户信息。
+
+续期走 `POST /oauth/token`（`grant_type=refresh_token`），响应按 RFC 6749 标准格式解析；
+**令牌端点类**请求按标准协议错误结构（`{error}`）解析，**业务接口类**请求按统一业务码
+（`{code,msg}`）解析——按 URL 前缀分流。
 
 ## 2. 核心特性
 
@@ -33,7 +44,7 @@ YiBot :8000（多 Agent 问诊编排）→ DubheHub → mcp-servers :8090（6 �
 | **refresh 持久化** | localStorage 键 `chatte-refresh`；清理历史遗留键 `chatte-auth`（旧伪登录态防明文残留） |
 | **401 单飞续期** | 并发请求同时 401 → **仅触发一次** refresh（in-flight Promise 共享）→ 重放原请求一次；续期失败抛 `UnauthorizedError` 并回调清理态跳登录 |
 | **依赖注入可测** | `httpDeps` 注入 fetch/refresh/失败回调（生产 auth.ts 装配、测试 mock，零环境耦合） |
-| 登出 | 调用 YiBot `/user/logout`（access 入黑名单 + refresh 删除）+ 本地令牌清理 |
+| 登出 | 调用 `/oauth/revoke`（RFC 7009，access + refresh 各吊销一次）+ 本地令牌清理 |
 
 ### 2.2 对话体验
 
@@ -55,7 +66,8 @@ src/
 ├── api/            # 请求层
 │   ├── http.ts     # ★ authFetch：Bearer 注入 + 401 单飞续期 + 重放
 │   ├── tokenStore.ts # access 内存 / refresh localStorage（含遗留键清理）
-│   ├── auth.ts     # 登录/续期/登出/配额（装配 httpDeps）
+│   ├── auth.ts     # 授权跳转/续期/登出/配额（装配 httpDeps）
+│   ├── oidc.ts     # OIDC 客户端核心：PKCE 生成 / 授权地址 / state 校验 / id_token 解码
 │   ├── chat.ts / session.ts / message.ts / knowledge.ts   # 业务 API
 ├── hooks/useAuth.ts  # 启动静默续期恢复会话
 ├── components/       # ChatWindow · ConversationList · Header
@@ -82,13 +94,14 @@ npm run lint     # oxlint
 ```
 
 **后端依赖**：DubheHub 网关（`:19080`，见 DubheHub 仓库 README）→ YiBot（`:8000`）/ mcp-servers（`:8090`）。
-可用 `test_history.js` / `test_logout.js` 做登录续期与登出吊销的端到端自测。
+单测：`npm test`（vitest **14/14**：授权跳转参数 / 回调 state 校验 / 续期端点与错误分流 / 业务面零改动）。
+`test_history.js` / `test_logout.js` 为会话与登出的手工自测脚本。
 
 ## 5. 网关接入适配要点（unify-gateway）
 
 | 事项 | 说明 |
 |---|---|
-| base_url 切换 | 仅改 `VITE_API_BASE_URL`；登录/续期接口路径不变（网关直通），登录响应字段不变（**令牌升级网关格式对前端无感**） |
+| base_url 切换 | 仅改 `VITE_API_BASE_URL`；OIDC 端点路径不变（网关直通）。新增 `VITE_OIDC_CLIENT_ID` / `VITE_OIDC_REDIRECT_URI`（客户端登记信息；**公共客户端——前端不持有密钥**） |
 | SSE 注释帧 | 网关心跳 `: keepalive` 按 SSE 规范忽略，EventSource/fetch-stream 均天然兼容 |
 | 终止事件 | 取消/超时流以 `stream.terminated` 标准化事件收尾，按业务结束处理（非异常） |
 | 限流语义 | 网关 429 响应含 `retry_after`，前端节流重试；登录 IP 限流 20 次/分 |

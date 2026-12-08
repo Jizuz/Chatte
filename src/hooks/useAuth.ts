@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { app } from '../config'
 import type { User } from '../types'
-import { login as apiLogin, logout as apiLogout, registerAuthFailureHandler } from '../api/auth'
-import { loadRefreshToken, clearTokens } from '../api/tokenStore'
+import {
+  logout as apiLogout,
+  registerAuthFailureHandler,
+  startLogin,
+  exchangeCode,
+  loadPending,
+  clearPending,
+} from '../api/auth'
+import { handleCallback } from '../api/oidc'
+import { loadRefreshToken, clearTokens, setAccessToken, saveRefreshToken } from '../api/tokenStore'
 import { refreshTokens } from '../api/auth'
 
 /**
@@ -66,33 +74,68 @@ function startSessionRecovery(): Promise<boolean> {
   return recoveryPromise
 }
 
-function isValidMobile(mobile: string) {
-  return app.mobileRegex.test(mobile.trim())
-}
-
-function toUser(authUser: { uid: string | number; name: string; mobile: string }): User {
-  const name = authUser.name || `用户${authUser.mobile.slice(-4)}`
+/** id_token 载荷 → 前端用户模型。 */
+export function toUser(payload: {
+  uid?: string
+  sub?: string
+  name?: string
+  preferred_username?: string
+}): User {
+  const uid = payload.uid ?? payload.sub ?? ''
+  const mobile = payload.preferred_username ?? ''
+  const name = payload.name || (mobile ? `用户${mobile.slice(-4)}` : '用户')
   return {
-    id: String(authUser.uid),
+    id: String(uid),
     name,
-    mobile: authUser.mobile,
+    mobile,
     avatar: name.slice(0, 1),
     status: 'online',
   }
 }
 
-function loadCachedUser(): User | null {
-  try {
-    const raw = localStorage.getItem(USER_CACHE_KEY)
-    if (!raw) return null
-    return JSON.parse(raw) as User
-  } catch {
-    return null
+/** 读当前地址的回调参数。 */
+function readCallbackParams(): Record<string, string | undefined> {
+  const search = typeof window !== 'undefined' ? window.location.search : ''
+  const params = new URLSearchParams(search)
+  const out: Record<string, string | undefined> = {}
+  params.forEach((value, key) => {
+    out[key] = value
+  })
+  return out
+}
+
+/**
+ * 完成授权回调：校验 state → 兑换令牌 → 落地登录态。
+ *
+ * **state 不匹配即拒绝，且不发起令牌兑换**（spec: 回调校验防伪状态）。
+ */
+export async function completeLogin(): Promise<LoginResult> {
+  const result = await handleCallback(readCallbackParams(), {
+    loadPending,
+    clearPending,
+    exchangeCode,
+  })
+  if (!result.ok) {
+    return { ok: false, error: result.error }
   }
+  const { tokens, payload } = result
+  setAccessToken(tokens.access_token)
+  if (tokens.refresh_token) saveRefreshToken(tokens.refresh_token)
+  const user = toUser(payload)
+  localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user))
+  markSessionReady(true)
+  return { ok: true }
 }
 
 export function useAuth() {
-  const [user, setUser] = useState<User | null>(() => loadCachedUser())
+  const [user, setUser] = useState<User | null>(() => {
+    try {
+      const raw = localStorage.getItem(USER_CACHE_KEY)
+      return raw ? (JSON.parse(raw) as User) : null
+    } catch {
+      return null
+    }
+  })
 
   // 全局鉴权失败（续期失败）→ 清理 UI 登录态
   useEffect(() => {
@@ -116,25 +159,17 @@ export function useAuth() {
     }
   }, [])
 
-  const login = useCallback(async (mobile: string, password: string): Promise<LoginResult> => {
-    const trimmed = mobile.trim()
-    if (!isValidMobile(trimmed)) {
-      return { ok: false, error: '请输入 11 位手机号' }
-    }
-    if (password.length < app.minPasswordLength) {
-      return { ok: false, error: `密码至少 ${app.minPasswordLength} 位` }
-    }
-
+  /**
+   * 发起登录：跳转授权端点（**密码不经业务服务提交**）。
+   */
+  const login = useCallback(async (): Promise<LoginResult> => {
     try {
-      const pair = await apiLogin(trimmed, password)
-      const next = toUser(pair.user)
-      localStorage.setItem(USER_CACHE_KEY, JSON.stringify(next))
-      setUser(next)
-      markSessionReady(true)
+      await startLogin()
+      // 页面即将跳走；成功与否由回调页判定
       return { ok: true }
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : '登录失败，请稍后重试'
+        error instanceof Error ? error.message : '登录跳转失败，请稍后重试'
       return { ok: false, error: message }
     }
   }, [])
@@ -150,3 +185,4 @@ export function useAuth() {
   return { user, isAuthenticated: Boolean(user), login, logout }
 }
 
+export { app }

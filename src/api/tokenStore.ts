@@ -18,15 +18,25 @@ type StorageLike = {
   removeItem(key: string): void
 }
 
+/**
+ * 非浏览器环境（测试 / SSR）的兜底存储。
+ *
+ * 必须是**模块级单例**——每次调用新建 Map 会让写入与读取落在不同实例上，
+ * refresh 令牌写完即丢（静默恢复随之失效）。
+ */
+const fallbackStore = new Map<string, string>()
+
 function storage(): StorageLike {
   const candidate = (globalThis as { localStorage?: StorageLike }).localStorage
   if (candidate) return candidate
-  // 非浏览器环境（测试）回退内存实现
-  const map = new Map<string, string>()
   return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => map.set(key, value),
-    removeItem: (key) => map.delete(key),
+    getItem: (key) => fallbackStore.get(key) ?? null,
+    setItem: (key, value) => {
+      fallbackStore.set(key, value)
+    },
+    removeItem: (key) => {
+      fallbackStore.delete(key)
+    },
   }
 }
 

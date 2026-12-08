@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
 import { Header } from './components/Header'
 import { LoginModal } from './components/LoginModal'
+import { AuthCallbackPage } from './components/AuthCallbackPage'
 import { ConversationList } from './components/ConversationList'
 import { ChatWindow } from './components/ChatWindow'
 import { AdminDocListPage } from './pages/AdminDocListPage'
@@ -358,6 +359,7 @@ function App() {
           } />
           
           <Route path="/knowledge-base" element={<AdminDocListPage />} />
+          <Route path="/callback" element={<AuthCallbackPage />} />
         </Routes>
 
         <LoginModal

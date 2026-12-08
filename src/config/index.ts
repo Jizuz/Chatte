@@ -33,13 +33,16 @@ function joinRagApi(path: string): string {
 
 /** 接口地址 */
 export const api = {
+  /** OIDC 协议端点（标准格式，**不套**业务响应包装） */
+  oidc: {
+    authorize: joinApi('/oauth/authorize'),
+    token: joinApi('/oauth/token'),
+    revoke: joinApi('/oauth/revoke'),
+    logout: joinApi('/oauth/logout'),
+  },
   user: {
-    login: joinApi('/user/login'),
-    refresh: joinApi('/user/token/refresh'),
-    logout: joinApi('/user/logout'),
+    /** 配额查询保留在 YiBot（业务面零改动） */
     quota: joinApi('/user/quota'),
-    detailByMobile: joinApi('/user/detail/mobile'),
-    add: joinApi('/user/add'),
   },
   chat: {
     agent: joinApi('/chat/agent'),
@@ -72,4 +75,23 @@ export const app = {
   mobileRegex: /^1\d{10}$/,
   sessionListPageSize: 10,
   kbDocListPageSize: 10,
+  /** 授权回调路径（与用户中心登记的 redirect_uri 一致） */
+  callbackPath: '/callback',
+} as const
+
+/**
+ * OIDC 客户端配置（spec: sso-client-login）。
+ *
+ * - client_id：与用户中心 `sys_client` 登记一致；
+ * - 公共客户端：只凭 client_id + PKCE 认证，**前端不持有密钥**——
+ *   密钥若进浏览器产物，任何人取到产物即可冒充客户端；
+ * - scope：只申请 openid（实际授权范围由用户 RBAC 决定，客户端申请不参与签发）。
+ */
+export const oidc = {
+  clientId: import.meta.env.VITE_OIDC_CLIENT_ID ?? 'chatte',
+  scope: 'openid',
+  /** 回调地址：当前站点根 + /callback */
+  redirectUri:
+    import.meta.env.VITE_OIDC_REDIRECT_URI ??
+    (typeof window !== 'undefined' ? `${window.location.origin}${app.callbackPath}` : app.callbackPath),
 } as const
