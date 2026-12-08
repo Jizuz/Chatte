@@ -1,4 +1,5 @@
-import { LogIn, LogOut } from 'lucide-react'
+import { Database, HeartPulse, LogIn, LogOut } from 'lucide-react'
+import { NavLink } from 'react-router-dom'
 import type { User } from '../types'
 
 interface HeaderProps {
@@ -11,13 +12,23 @@ export function Header({ user, onLoginClick, onLogout }: HeaderProps) {
   return (
     <header className="app-header">
       <div className="brand">
-        <span className="brand-name">灵医智能</span>
+        <span className="brand-mark" aria-hidden="true">
+          <HeartPulse size={20} strokeWidth={2.2} />
+        </span>
+        <span className="brand-text">
+          <span className="brand-name">灵医智能</span>
+          <span className="brand-sub">多智能体医疗问诊 · RAG 知识增强</span>
+        </span>
       </div>
-      
+
       <div className="header-auth">
-        <a href="/knowledge-base" className="btn btn-secondary">
-          知识库管理后台
-        </a>
+        <NavLink
+          to="/knowledge-base"
+          className={({ isActive }) => (isActive ? 'nav-link is-active' : 'nav-link')}
+        >
+          <Database size={16} />
+          知识库后台
+        </NavLink>
 
         {user ? (
           <>

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Send } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { ArrowUp, HeartPulse } from 'lucide-react'
 import type { Message, User } from '../types'
 
 interface ChatWindowProps {
@@ -13,11 +13,25 @@ interface ChatWindowProps {
   onSend: (content: string) => void | Promise<void>
 }
 
+/** 输入框自适应高度上限 */
+const MAX_INPUT_HEIGHT = 168
+
 function formatMessageTime(iso: string) {
   return new Date(iso).toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+/** 「对方正在回复」三点动画 */
+function TypingIndicator() {
+  return (
+    <span className="typing-dots" role="status" aria-label="对方正在回复">
+      <i />
+      <i />
+      <i />
+    </span>
+  )
 }
 
 export function ChatWindow({
@@ -32,24 +46,61 @@ export function ChatWindow({
 }: ChatWindowProps) {
   const [draft, setDraft] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  /** 用户是否贴在底部：贴底才自动滚动，避免打断回看历史 */
+  const stickToBottomRef = useRef(true)
+
   const inputLocked = locked || sending || loadingHistory || sessionClosed
 
+  // 输入框随内容自适应高度
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT)}px`
+  }, [draft])
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) return
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages, peer?.id, sending])
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault()
+  const handleScroll = () => {
+    const el = scrollerRef.current
+    if (!el) return
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+  }
+
+  const send = async () => {
     const text = draft.trim()
     if (!text || inputLocked) return
     setDraft('')
+    stickToBottomRef.current = true
     await onSend(text)
+  }
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    await send()
+  }
+
+  /** Enter 发送 · Shift+Enter 换行（中文输入法组词期间的 Enter 不触发发送） */
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+    e.preventDefault()
+    void send()
   }
 
   if (!peer) {
     return (
       <section className="chat-window empty">
-        <p>{locked ? '请先登录后开始聊天' : '选择左侧会话开始聊天'}</p>
+        <div className="empty-state">
+          <span className="empty-mark" aria-hidden="true">
+            <HeartPulse size={26} strokeWidth={1.8} />
+          </span>
+          <p>{locked ? '请先登录后开始问诊' : '选择左侧会话开始问诊'}</p>
+        </div>
       </section>
     )
   }
@@ -66,7 +117,7 @@ export function ChatWindow({
         </div>
       </div>
 
-      <div className="message-scroller">
+      <div className="message-scroller" ref={scrollerRef} onScroll={handleScroll}>
         {messages.map((m) => {
           const mine = currentUserId != null && m.senderId === currentUserId
           // 流式回复尚未收到任何内容时，显示「正在回复」占位
@@ -74,7 +125,7 @@ export function ChatWindow({
           return (
             <div key={m.id} className={`message ${mine ? 'is-mine' : 'is-theirs'}`}>
               <div className={`bubble ${isPendingReply ? 'is-typing' : ''}`}>
-                <p>{isPendingReply ? '对方正在回复…' : m.content}</p>
+                {isPendingReply ? <TypingIndicator /> : <p>{m.content}</p>}
                 <time>{formatMessageTime(m.timestamp)}</time>
               </div>
             </div>
@@ -89,7 +140,7 @@ export function ChatWindow({
           return (
             <div className="message is-theirs">
               <div className="bubble is-typing">
-                <p>对方正在回复…</p>
+                <TypingIndicator />
               </div>
             </div>
           )
@@ -98,10 +149,12 @@ export function ChatWindow({
       </div>
 
       <form className="composer" onSubmit={handleSubmit}>
-        <input
-          type="text"
+        <textarea
+          ref={inputRef}
+          rows={1}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={handleKeyDown}
           placeholder={
             locked
               ? '请先登录后再发送消息'
@@ -111,18 +164,23 @@ export function ChatWindow({
                   ? '此会话已结束，无法发送消息'
                   : sending
                     ? '等待对方回复…'
-                    : '输入消息…'
+                    : '描述你的症状或疑问，AI 将为你解答…'
           }
           disabled={inputLocked}
           aria-label="消息内容"
         />
+        {inputLocked ? null : (
+          <span className="composer-hint">
+            <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd>+<kbd>Enter</kbd> 换行
+          </span>
+        )}
         <button
           type="submit"
           className="btn btn-primary send-btn"
           disabled={inputLocked || !draft.trim()}
           aria-label="发送"
         >
-          <Send size={18} />
+          <ArrowUp size={19} strokeWidth={2.4} />
         </button>
       </form>
     </section>

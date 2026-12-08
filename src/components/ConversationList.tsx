@@ -122,7 +122,17 @@ export function ConversationList({
       {!userId ? (
         <p className="conversation-empty">登录后查看会话</p>
       ) : loading && sessions.length === 0 ? (
-        <p className="conversation-empty">加载中…</p>
+        <ul className="skeleton-list" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <li key={i} className="skeleton-row">
+              <span className="skeleton skeleton-avatar" />
+              <span className="skeleton-lines">
+                <span className="skeleton" style={{ height: 11, width: `${78 - i * 7}%` }} />
+                <span className="skeleton" style={{ height: 9, width: `${46 - i * 4}%` }} />
+              </span>
+            </li>
+          ))}
+        </ul>
       ) : error && sessions.length === 0 ? (
         <p className="conversation-empty conversation-error">{error}</p>
       ) : sessions.length === 0 ? (

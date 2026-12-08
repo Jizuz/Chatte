@@ -355,12 +355,20 @@ export function AdminDocListPage() {
             <tbody>
               {!sessionReady ? (
                 <tr>
-                  <td colSpan={7} className="admin-empty">会话恢复中…</td>
+                  <td colSpan={7} className="admin-skeleton-cell">
+                    <span className="skeleton" style={{ height: 12, width: '52%' }} />
+                  </td>
                 </tr>
               ) : loading ? (
-                <tr>
-                  <td colSpan={7} className="admin-empty">列表加载中…</td>
-                </tr>
+                <>
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <tr key={i}>
+                      <td colSpan={7} className="admin-skeleton-cell">
+                        <span className="skeleton" style={{ height: 12, width: `${82 - i * 9}%` }} />
+                      </td>
+                    </tr>
+                  ))}
+                </>
               ) : loadError ? (
                 <tr>
                   <td colSpan={7} className="admin-empty">
